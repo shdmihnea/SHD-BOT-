@@ -332,4 +332,32 @@ token = os.getenv("DISCORD_TOKEN")
 if not token:
     raise RuntimeError("Setează variabila de mediu DISCORD_TOKEN înainte de a porni bot.py.")
 bot.run(token)
-    
+  REPLICI_MIHNEABEST12 = [
+    "Bă, {autor}, ai avut tupeu să aduci vorba de `mihneabest12` pe chat fix acum? Vezi că radarul SHD a prins semnalul din prima secundă și deja se analizează fiecare cuvânt!",
+    "Ia uite cine s-a trezit să vorbească de `mihneabest12` pe canal... {autor}, mai ai mult de tras, de citit și de exersat până să te apropii măcar de nivelul ăla!",
+    "Stai cuminte pe loc, {autor}, că `mihneabest12` vede tot ce se mișcă pe server, ține minte fiecare mesaj și nu iartă nimic atunci când se trece limita!",
+    "Auzi la {autor}, se ia de `mihneabest12` de parcă ar fi o glumă oarecare pe care o arunci la întâmplare. Pe bune, {autor}, chiar vrei să începi discuția asta chiar aici?",
+    "Notat la dosar, {autor}! `mihneabest12` tocmai a aflat ce ai zis pe chat, așa că fii foarte atent pe unde calci și ce scrii de acum înainte!",
+    "Ești curajos rău, {autor}, să pomenești de `mihneabest12` așa, din senin, fără niciun motiv întemeiat. Mai bagă o fisă și gândește-te de două ori data viitoare!",
+    "Calmează-te un pic, {autor}, că `mihneabest12` joacă pe alt nivel față de ce încerci tu să spui aici și diferența se vede de la o poștă!",
+    "Serios acum, {autor}, chiar credeai că poți arunca numele `mihneabest12` pe aici fără să se întoarcă nimeni să te întrebe de sănătate? Hai că ai curaj, nu glumă!",
+    "Mare atenție, {autor}, că ai deschis un subiect greu pe server: când vine vorba de `mihneabest12`, glumele ieftine se întorc repede împotriva celui care le scrie!",
+    "Păi bine, {autor}, intri pe chat, arunci `mihneabest12` în propoziție și te aștepți să treacă neobservat? Nicio șansă, echipa SHD a pus deja lupa pe mesajul tău!",
+    "Nu te grăbi așa, {autor}, că `mihneabest12` are deja ochii pe discuția asta și știe exact cine încearcă să facă pe interesantul pe seama lui!",
+    "Dacă tot ai pomenit de `mihneabest12`, {autor}, măcar fă-o cu cap, nu pe grabă și fără logică, că altfel rămâi doar cu ecoul pe canal!",
+    ]
+REPLICI_MIHNEABEST12 = [
+    "Bă, {autor}, chiar credeai că te bagă cineva în seamă dacă pomenești de `mihneabest12`? Sună mai mult a disperare după atenție decât a glumă reușită!",
+    "Ia uite-l pe {autor}, vorbește de `mihneabest12` de parcă ar avea el vreo greutate pe serverul ăsta. Realitatea e că abia te ții după ritm!",
+    "Stai cuminte, {autor}, că să te iei de `mihneabest12` cu replici atât de slabe e ca și cum ai încerca să impresionezi fără să ai cu ce!",
+    "Auzi la {autor}, aruncă numele `mihneabest12` pe chat crezând că prinde curaj din asta. Păi dacă asta e tot ce poți, e chiar trist!",
+    "Serios, {autor}, de fiecare dată când deschizi gura pe tema `mihneabest12` scoți o variantă și mai obosită. Mai exersează înainte să intri în discuție!",
+    "Nu te mai da mare, {autor}, că `mihneabest12` joacă în altă ligă, iar tu te împiedici chiar și în propriile mesaje pe canal!",
+    "E amuzant cum {autor} crede că face valuri cu `mihneabest12`, când de fapt mesajul tău pare scris pe fugă, fără pic de logică și fără niciun efect!",
+    "Vezi-ți de lungul nasului, {autor}, că ai pomenit de `mihneabest12` degeaba: nici măcar n-ai reușit să zici ceva memorabil, doar ai umplut chat-ul degeaba!",
+    "Mare curaj pe {autor} tastatura în mână, dar când vine vorba de `mihneabest12` se vede clar că vorbești mult și spui nimic!",
+    "Păi bine, {autor}, atâta imaginație ai avut să aduci `mihneabest12` în vorbă? Până și botul ăsta are replici mai ascuțite decât ce ai scris tu!",
+    "Calmează-te, {autor}, că nu impresionezi pe nimeni cu glume răsuflate pe seama lui `mihneabest12` — pare mai mult că te dai singur de gol!",
+    "Dacă tot încerci să-l înțepi pe `mihneabest12`, {autor}, măcar vino cu ceva care să nu sune ca o încercare ratată de a părea interesant!",
+]
+
