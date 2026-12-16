@@ -329,3 +329,92 @@ COMPLIMENTE = [
     "{membru}, meriți apreciere pentru felul calm și respectuos în care vorbești!",
     "{membru}, ești o parte importantă din comunitate — ține-o tot așa!",
 ]
+        if contine_limbaj_interzis(message.content):
+            try:
+                await message.delete()
+            except discord.Forbidden:
+                pass
+
+            uid = message.author.id
+            bot.avertismente[uid] = bot.avertismente.get(uid, 0) + 1
+            intrebare = random.choice(INTREBARI_CEARTA).format(autor=message.author.mention)
+
+            # 1. Mesaj privat ție (dacă ai setat OWNER_ID în mediu)
+            if OWNER_ID:
+                try:
+                    owner_user = await bot.fetch_user(OWNER_ID)
+                    await owner_user.send(
+                        f"⚠️ **Alertă ceartă / limbaj pe chat**\n"
+                        f"• **Membru:** {message.author} (`{message.author.id}`)\n"
+                        f"• **Server / Canal:** {message.guild.name} / {message.channel.mention}\n"
+                        f"• **Avertisment:** #{bot.avertismente[uid]}\n"
+                        f"• **Întrebare trimisă:** {intrebare}"
+                    )
+                except discord.Forbidden:
+                    pass
+
+            # 2. Time-out + mesaj privat membrului cu motivul și scuzele
+            try:
+                durata = timedelta(minutes=bot.minute_timeout)
+                await message.author.timeout(
+                    durata,
+                    reason="Limbaj vulgar / ceartă pe chat",
+                )
+                try:
+                    await message.author.send(
+                        f"⏳ Ai primit **time-out {bot.minute_timeout} minute** pe **{message.guild.name}** "
+                        f"pentru că ai folosit limbaj vulgar / ai intrat într-o ceartă pe chat.\n"
+                        f"Îmi pare sincer rău că a trebuit să aplic aceste reguli, dar este nevoie să păstrăm "
+                        f"un chat respectuos și liniștit pentru toată lumea."
+                    )
+                except discord.Forbidden:
+                    pass
+
+                text_alerta = (
+                    f"💬 {intrebare}\n"
+                    f"🚫 {message.author.mention}, ai primit **time-out {bot.minute_timeout} minute** "
+                    f"(Avertisment #{bot.avertismente[uid]})."
+                )
+            except discord.Forbidden:
+                text_alerta = (
+                    f"💬 {intrebare}\n"
+                    f"⚠️ {message.author.mention}, limbajul vulgar este interzis! "
+                    f"(Nu am permisiunea să dau time-out acestui rol)."
+                )
+
+            await message.channel.send(text_alerta, delete_after=10)
+            return
+            ROLURI_ALERTA = {
+    "OWNER SECUNDAT",
+    "👑 | Regele Piraților",
+    "Regele Piraților",
+            }
+                        # 1. Mesaj privat celor cu rolurile OWNER SECUNDAT și rolul tău
+            destinatari = {}
+            for membru in message.guild.members:
+                if membru.bot:
+                    continue
+                if any(rol.name in ROLURI_ALERTA for rol in membru.roles):
+                    destinatari[membru.id] = membru
+
+            if OWNER_ID:
+                try:
+                    owner_extra = await bot.fetch_user(OWNER_ID)
+                    destinatari.setdefault(owner_extra.id, owner_extra)
+                except discord.Forbidden:
+                    pass
+
+            alerta_dm = (
+                f"⚠️ **Alertă ceartă / limbaj pe chat**\n"
+                f"• **Membru:** {message.author} (`{message.author.id}`)\n"
+                f"• **Server / Canal:** {message.guild.name} / {message.channel.mention}\n"
+                f"• **Avertisment:** #{bot.avertismente[uid]}\n"
+                f"• **Întrebare trimisă:** {intrebare}"
+            )
+
+            for tinta in destinatari.values():
+                try:
+                    await tinta.send(alerta_dm)
+                except discord.Forbidden:
+                    pass
+                    
