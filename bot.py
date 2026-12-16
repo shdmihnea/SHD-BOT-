@@ -1,433 +1,335 @@
+import json
 import os
 import random
 import time
 import discord
 from discord.ext import commands
 
+XP_FILE = "xp_data.json"
+MAX_LEVEL = 100
+XP_PER_LEVEL = 100
+MIHNEABEST12_COOLDOWN = 10.0
+
+REPLICI_MIHNEABEST12 = [
+    "Bă, {autor}, ai curaj să aduci vorba de `mihneabest12` aici? Vezi că te ia radarul SHD!",
+    "Ia uite cine vorbește de `mihneabest12`... {autor}, mai ai mult până să ajungi la nivelul ăla!",
+    "Stai cuminte, {autor}, că `mihneabest12` vede tot și nu iartă nimic!",
+    "Auzi la {autor}, se ia de `mihneabest12` pe chat. Pe bune, {autor}, chiar vrei să începi?",
+    "Notat, {autor}! `mihneabest12` tocmai a auzit ce ai zis — vezi cum te descurci acum!",
+    "Ești curajos rău, {autor}, să pomenești de `mihneabest12` așa, din senin. Mai bagă o fisă!",
+    "Calmează-te, {autor}, că `mihneabest12` joacă pe alt nivel față de ce zici tu acolo."
+]
+
+REPLICI_ROAST = [
+    "{autor}, ai încercat să gândești azi sau ai lăsat creierul pe modul *power saving*?",
+    "{autor}, ești dovada vie că și lag-ul are o personalitate.",
+    "{autor}, dacă norocul ar fi o monedă, tu ai fi pe minus la bancă.",
+    "{autor}, ai intrat pe server cu ping de 999 ms la glume bune."
+]
+
+CITATE_FUN = [
+    "„Cine dă `!zilnic` la timp prinde XP fără să muncească.” — *Înțelepciunea SHD*",
+    "„Nu contează de câte ori pici, contează să nu uiți să dai `!curata` după tine.” — *Codul Crew*",
+    "„Un bot bun răspunde la `!ping`; un bot legendar se ia de cine zice `mihneabest12`.” — *Arhiva SHD*"
+]
+
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
-
-MAX_LEVEL = 100
-NUM_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣"]
-
-# Date XP in memorie: {user_id: {"xp": int, "level": int, "last_msg": float, "last_daily": float}}
-xp_data = {}
+last_mihneabest12_reply = 0.0
 
 
-def get_user_xp(user_id: int) -> dict:
-    if user_id not in xp_data:
-        xp_data[user_id] = {"xp": 0, "level": 1, "last_msg": 0.0, "last_daily": 0.0}
-    if xp_data[user_id]["level"] > MAX_LEVEL:
-        xp_data[user_id]["level"] = MAX_LEVEL
-        xp_data[user_id]["xp"] = 0
-    return xp_data[user_id]
+def load_xp() -> dict:
+    if not os.path.exists(XP_FILE):
+        return {}
+    try:
+        with open(XP_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
-def xp_needed_for_level(level: int) -> int:
-    if level >= MAX_LEVEL:
-        return 0
-    return level * 100
+def save_xp(data: dict) -> None:
+    with open(XP_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
 
-def make_progress_bar(current: int, needed: int, length: int = 10) -> str:
-    if needed <= 0:
-        return "█" * length + " **MAX**"
-    ratio = max(0.0, min(1.0, current / needed))
-    filled = round(ratio * length)
-    return "█" * filled + "░" * (length - filled) + f" **{int(ratio * 100)}%**"
+def get_user_record(data: dict, user_id: int) -> dict:
+    key = str(user_id)
+    if key not in data:
+        data[key] = {"xp": 0, "level": 1, "last_daily": 0.0}
+    return data[key]
 
 
-def apply_banner_or_thumb(embed: discord.Embed, guild: discord.Guild = None, member: discord.Member = None):
-    if guild and getattr(guild, "banner", None):
-        embed.set_image(url=guild.banner.url)
-        if member:
-            embed.set_thumbnail(url=member.display_avatar.url)
-    else:
-        if member:
-            embed.set_thumbnail(url=member.display_avatar.url)
-        elif guild and guild.icon:
-            embed.set_thumbnail(url=guild.icon.url)
+def calc_level_and_xp(total_xp: int) -> tuple[int, int]:
+    level = min(MAX_LEVEL, max(1, (total_xp // XP_PER_LEVEL) + 1))
+    current_xp = total_xp if level >= MAX_LEVEL else (total_xp % XP_PER_LEVEL)
+    return level, current_xp
 
 
-async def add_xp(user: discord.Member, amount: int, channel: discord.abc.Messageable = None):
-    if user.bot or amount <= 0:
-        return None
+async def add_xp(user_id: int, amount: int) -> tuple[int, int, bool]:
+    data = load_xp()
+    rec = get_user_record(data, user_id)
+    old_level, _ = calc_level_and_xp(int(rec.get("xp", 0)))
+    new_total = max(0, int(rec.get("xp", 0)) + amount)
+    rec["xp"] = new_total
+    new_level, cur_xp = calc_level_and_xp(new_total)
+    rec["level"] = new_level
+    save_xp(data)
+    return new_level, cur_xp, new_level > old_level
 
-    data = get_user_xp(user.id)
-    if data["level"] >= MAX_LEVEL:
-        data["level"] = MAX_LEVEL
-        data["xp"] = 0
-        return data
 
-    data["xp"] += amount
-    leveled_up = False
-
-    while data["level"] < MAX_LEVEL and data["xp"] >= xp_needed_for_level(data["level"]):
-        data["xp"] -= xp_needed_for_level(data["level"])
-        data["level"] += 1
-        leveled_up = True
-
-    if data["level"] >= MAX_LEVEL:
-        data["level"] = MAX_LEVEL
-        data["xp"] = 0
-
-    if leveled_up and channel is not None:
-        guild = getattr(channel, "guild", None) or user.guild
-        necesar_urm = xp_needed_for_level(data["level"])
-        bara = make_progress_bar(data["xp"], necesar_urm)
-        status_urm = "MAX LEVEL ATINS!" if data["level"] >= MAX_LEVEL else f"{data['xp']} / {necesar_urm} XP"
-
-        embed = discord.Embed(
-            title="⚡ LEVEL UP — SHD • CREW!",
-            description=(
-                f"Felicitări, {user.mention}! Ai urcat la **Level {data['level']} / {MAX_LEVEL}**!\n"
-                f"{bara}"
-            ),
-            color=discord.Color.from_rgb(255, 115, 0),
-        )
-        embed.add_field(name="🎖️ Level Curent", value=f"**Lv. {data['level']}** / {MAX_LEVEL}", inline=True)
-        embed.add_field(name="✨ Progres Level", value=status_urm, inline=True)
-        embed.add_field(
-            name="🛡️ Unitate",
-            value=guild.name if guild else "SHD • CREW",
-            inline=True,
-        )
-        apply_banner_or_thumb(embed, guild=guild, member=user)
-        embed.set_footer(text=f"Continuă tot așa, {user.display_name}!")
-        await channel.send(embed=embed)
-
-    return data
+def make_embed(title: str, description: str = "", color: discord.Color = discord.Color.blurple()) -> discord.Embed:
+    emb = discord.Embed(title=f"SHD • CREW | {title}", description=description, color=color)
+    emb.set_footer(text="SHD BOT • Prefix: !")
+    return emb
 
 
 @bot.event
 async def on_ready():
-    print(f"Botul este online ca {bot.user}")
+    print(f"Botul este online ca {bot.user} (ID: {bot.user.id})")
 
 
 @bot.event
 async def on_message(message: discord.Message):
-    if message.author.bot or message.guild is None:
+    global last_mihneabest12_reply
+    if message.author.bot:
         return
 
-    if not message.content.startswith("!"):
+    content_lower = message.content.lower()
+    if "mihneabest12" in content_lower and not message.content.startswith("!"):
         now = time.time()
-        data = get_user_xp(message.author.id)
-        if now - data["last_msg"] >= 15:
-            data["last_msg"] = now
-            castig = random.randint(10, 25)
-            await add_xp(message.author, castig, message.channel)
+        if now - last_mihneabest12_reply >= MIHNEABEST12_COOLDOWN:
+            last_mihneabest12_reply = now
+            linie = random.choice(REPLICI_MIHNEABEST12).format(autor=message.author.mention)
+            await message.channel.send(linie)
+
+    if not message.content.startswith("!"):
+        await add_xp(message.author.id, 5)
 
     await bot.process_commands(message)
 
 
-@bot.command()
-async def crew(ctx):
-    guild = ctx.guild
-    created = guild.created_at.strftime("%d.%m.%Y") if guild.created_at else "necunoscută"
-    ms = round(bot.latency * 1000)
+# --- Cele 15 comenzi principale ---
 
-    embed = discord.Embed(
-        title=f"⚡ {guild.name} — Comandă Centrală",
-        description="Unitate activă • Sistem operațional SHD BOT",
-        color=discord.Color.from_rgb(255, 115, 0),
-    )
-    embed.add_field(name="👥 Membri", value=str(guild.member_count), inline=True)
-    embed.add_field(name="💬 Canale text", value=str(len(guild.text_channels)), inline=True)
-    embed.add_field(name="🎙️ Canale voce", value=str(len(guild.voice_channels)), inline=True)
-    embed.add_field(name="🛡️ Roluri", value=str(len(guild.roles)), inline=True)
-    embed.add_field(name="📅 Înființat", value=created, inline=True)
-    embed.add_field(name="📡 Latență", value=f"{ms} ms", inline=True)
-    apply_banner_or_thumb(embed, guild=guild, member=None)
-    if not getattr(guild, "banner", None) and guild.icon:
-        embed.set_thumbnail(url=guild.icon.url)
-
-    embed.set_footer(text=f"Solicitat de {ctx.author.display_name}")
-    await ctx.send(embed=embed)
+@bot.command(name="crew")
+async def crew_cmd(ctx: commands.Context):
+    guild_name = ctx.guild.name if ctx.guild else "Server"
+    member_count = ctx.guild.member_count if ctx.guild else 1
+    emb = make_embed("Crew Info", f"Bun venit în **{guild_name}**!\nMembri totali: **{member_count}**\nNivel maxim XP: **{MAX_LEVEL}**.")
+    await ctx.send(embed=emb)
 
 
-@bot.command()
-async def duel(ctx, adversar: discord.Member = None):
-    if adversar is None or adversar.bot or adversar == ctx.author:
-        await ctx.send("Menționează un membru real din crew: `!duel @nume`")
+@bot.command(name="duel")
+async def duel_cmd(ctx: commands.Context, adversar: discord.Member = None):
+    if adversar is None or adversar.bot or adversar.id == ctx.author.id:
+        await ctx.send("Menționează un alt membru valid: `!duel @membru`")
         return
-
-    castigator, pierzator = random.choice([(ctx.author, adversar), (adversar, ctx.author)])
-    await add_xp(castigator, 20, ctx.channel)
-
-    miscari = [
-        "a dat lovitura decisivă în ultima secundă",
-        "a întors scorul cu un contraatac curat",
-        "a dominat runda de la început până la final",
-        "a câștigat la mustață după un schimb tensionat",
-    ]
-    embed = discord.Embed(
-        title="⚔️ Duel SHD • CREW",
-        description=(
-            f"**{ctx.author.mention}** vs **{adversar.mention}**\n\n"
-            f"🏆 Câștigător: **{castigator.mention}** ({random.choice(miscari)}) — **+20 XP**!\n"
-            f"💀 **{pierzator.mention}** rămâne cu onoarea intactă."
-        ),
-        color=discord.Color.red(),
-    )
-    await ctx.send(embed=embed)
+    castigator = random.choice([ctx.author, adversar])
+    pierzator = adversar if castigator.id == ctx.author.id else ctx.author
+    await add_xp(castigator.id, 25)
+    emb = make_embed("Duel", f"{castigator.mention} l-a învins pe {pierzator.mention} și a primit **+25 XP**!")
+    await ctx.send(embed=emb)
 
 
-@bot.command()
-async def ruleta(ctx):
-    camere = [
-        ("🟢 Cameră sigură", "Ai ieșit nevătămat — noroc curat în SHD!", discord.Color.green()),
-        ("🟡 Zonă instabilă", "Ai scăpat la limită, dar ți-a sărit inima din loc!", discord.Color.gold()),
-        ("🔴 Capcană activată", "BOOM! Ai picat fix pe capcană de data asta.", discord.Color.red()),
-    ]
-    titlu, mesaj, culoare = random.choice(camere)
-    embed = discord.Embed(
-        title=f"🎰 Ruleta — {titlu}",
-        description=f"{ctx.author.mention}, {mesaj}",
-        color=culoare,
-    )
-    await ctx.send(embed=embed)
+@bot.command(name="ruleta")
+async def ruleta_cmd(ctx: commands.Context, pariu: str = "rosu"):
+    optiuni = ["rosu", "negru", "verde"]
+    ales = pariu.lower() if pariu.lower() in optiuni else random.choice(optiuni)
+    rezultat = random.choices(optiuni, weights=[47, 47, 6], k=1)[0]
+    if ales == rezultat:
+        bonus = 60 if rezultat == "verde" else 20
+        await add_xp(ctx.author.id, bonus)
+        msg = f"A picat **{rezultat.upper()}**! Ai ghicit (`{ales}`) și ai luat **+{bonus} XP**."
+    else:
+        msg = f"A picat **{rezultat.upper()}** (ai ales `{ales}`). Mai încearcă!"
+    await ctx.send(embed=make_embed("Ruletă", msg))
 
 
-@bot.command()
-async def sondaj(ctx, *, text: str = None):
-    if not text or "|" not in text:
-        await ctx.send("Folosește formatul: `!sondaj Întrebare | Opțiune 1 | Opțiune 2` (până la 6 opțiuni)")
+@bot.command(name="sondaj")
+async def sondaj_cmd(ctx: commands.Context, *, intrebare: str = None):
+    if not intrebare:
+        await ctx.send("Folosește: `!sondaj Întrebarea ta`")
         return
-
-    parti = [p.strip() for p in text.split("|") if p.strip()]
-    intrebare = parti[0]
-    optiuni = parti[1:]
-
-    if len(optiuni) < 2:
-        await ctx.send("Adaugă cel puțin **2 opțiuni** separate prin `|`.")
-        return
-
-    if len(optiuni) > len(NUM_EMOJIS):
-        await ctx.send("Poți pune maximum **6 opțiuni** într-un sondaj.")
-        return
-
-    linii = [f"{NUM_EMOJIS[i]} {opt}" for i, opt in enumerate(optiuni)]
-    embed = discord.Embed(
-        title=f"📊 {intrebare}",
-        description="\n".join(linii),
-        color=discord.Color.blurple(),
-    )
-    embed.set_footer(text=f"Sondaj pornit de {ctx.author.display_name}")
-
-    mesaj_sondaj = await ctx.send(embed=embed)
-    for i in range(len(optiuni)):
-        await mesaj_sondaj.add_reaction(NUM_EMOJIS[i])
+    emb = make_embed("Sondaj", f"**{intrebare}**\n\n✅ Da\n❌ Nu")
+    msg = await ctx.send(embed=emb)
+    await msg.add_reaction("✅")
+    await msg.add_reaction("❌")
 
 
-@bot.command()
+@bot.command(name="curata")
 @commands.has_permissions(manage_messages=True)
-async def curata(ctx, numar: int = 5):
-    if numar < 1 or numar > 50:
-        await ctx.send("Alege un număr între **1** și **50**.", delete_after=5)
-        return
-
-    sterse = await ctx.channel.purge(limit=numar + 1)
-    await ctx.send(f"🧹 Am șters **{max(len(sterse) - 1, 0)}** mesaje.", delete_after=4)
+async def curata_cmd(ctx: commands.Context, numar: int = 5):
+    limita = max(1, min(50, numar))
+    stergeri = await ctx.channel.purge(limit=limita + 1)
+    confirm = await ctx.send(f"Am șters **{max(0, len(stergeri) - 1)}** mesaje.", delete_after=4)
+    _ = confirm
 
 
-@curata.error
-async def curata_error(ctx, error):
+@curata_cmd.error
+async def curata_error(ctx: commands.Context, error):
     if isinstance(error, commands.MissingPermissions):
-        await ctx.send("Nu ai permisiunea **Manage Messages** pentru `!curata`.", delete_after=5)
+        await ctx.send("Nu ai permisiunea **Manage Messages** pentru `!curata`.")
 
 
-@bot.command()
-async def profil(ctx, member: discord.Member = None):
-    target = member or ctx.author
-    intrat = target.joined_at.strftime("%d.%m.%Y") if target.joined_at else "necunoscută"
-    creat = target.created_at.strftime("%d.%m.%Y")
-    rol_principal = target.top_role.mention if target.top_role.name != "@everyone" else "Fără rol special"
-    data = get_user_xp(target.id)
-    necesar = xp_needed_for_level(data["level"])
-    xp_text = "MAX LEVEL" if data["level"] >= MAX_LEVEL else f"{data['xp']}/{necesar} XP"
-
-    embed = discord.Embed(
-        title=f"🪪 Profil Membru — {target.display_name}",
-        description=make_progress_bar(data["xp"], necesar),
-        color=target.color if target.color.value != 0 else discord.Color.orange(),
-    )
-    apply_banner_or_thumb(embed, guild=ctx.guild, member=target)
-    embed.add_field(name="👤 Utilizator", value=target.mention, inline=True)
-    embed.add_field(name="🎖️ Rol principal", value=rol_principal, inline=True)
-    embed.add_field(name="⚡ Level / XP", value=f"Lv. {data['level']}/{MAX_LEVEL} ({xp_text})", inline=True)
-    embed.add_field(name="📥 Intrat în crew", value=intrat, inline=True)
-    embed.add_field(name="📆 Cont creat", value=creat, inline=True)
-    embed.add_field(name="🆔 ID", value=str(target.id), inline=True)
-    await ctx.send(embed=embed)
+@bot.command(name="profil")
+async def profil_cmd(ctx: commands.Context, membru: discord.Member = None):
+    tinta = membru or ctx.author
+    data = load_xp()
+    rec = get_user_record(data, tinta.id)
+    lvl, cur_xp = calc_level_and_xp(int(rec.get("xp", 0)))
+    emb = make_embed("Profil", f"**Membru:** {tinta.mention}\n**Nivel:** {lvl}/{MAX_LEVEL}\n**XP curent:** {cur_xp}/{XP_PER_LEVEL}\n**XP total:** {int(rec.get('xp', 0))}")
+    emb.set_thumbnail(url=tinta.display_avatar.url)
+    await ctx.send(embed=emb)
 
 
-@bot.command()
-async def avatar(ctx, member: discord.Member = None):
-    target = member or ctx.author
-    embed = discord.Embed(
-        title=f"🖼️ Avatar — {target.display_name}",
-        color=discord.Color.blurple(),
-    )
-    embed.set_image(url=target.display_avatar.url)
-    await ctx.send(embed=embed)
+@bot.command(name="avatar")
+async def avatar_cmd(ctx: commands.Context, membru: discord.Member = None):
+    tinta = membru or ctx.author
+    emb = make_embed("Avatar", f"Avatarul lui {tinta.mention}")
+    emb.set_image(url=tinta.display_avatar.url)
+    await ctx.send(embed=emb)
 
 
-@bot.command()
-async def moneda(ctx):
-    rezultat = random.choice(["🪙 **CAP**", "🦅 **PAJURĂ**"])
-    await ctx.send(f"{ctx.author.mention} a aruncat moneda: {rezultat}!")
+@bot.command(name="moneda")
+async def moneda_cmd(ctx: commands.Context):
+    fata = random.choice(["Cap", "Pajură"])
+    await ctx.send(embed=make_embed("Aruncă moneda", f"A ieșit: **{fata}**!"))
 
 
 @bot.command(name="8ball")
-async def eight_ball(ctx, *, intrebare: str = None):
+async def eightball_cmd(ctx: commands.Context, *, intrebare: str = None):
     if not intrebare:
-        await ctx.send("Pune o întrebare după comandă: `!8ball Câștigăm azi?`")
+        await ctx.send("Pune o întrebare: `!8ball O să câștig azi?`")
         return
-
-    raspunsuri = [
-        "Da, 100%!",
-        "Fără îndoială.",
-        "Toate semnele spun da.",
-        "Mai întreabă o dată mai târziu.",
-        "Greu de spus acum...",
-        "Nu prea cred.",
-        "Nicio șansă.",
-        "Cu siguranță nu.",
-    ]
-    embed = discord.Embed(
-        title="🎱 Globul Magic SHD",
-        description=f"**Întrebare:** {intrebare}\n**Răspuns:** {random.choice(raspunsuri)}",
-        color=discord.Color.dark_purple(),
-    )
-    await ctx.send(embed=embed)
+    raspunsuri = ["Da, clar.", "Nu prea pare.", "Întreabă mai târziu.", "Șanse mari!", "Puțin probabil.", "Sigur că da!"]
+    await ctx.send(embed=make_embed("8-Ball", f"**Întrebare:** {intrebare}\n**Răspuns:** {random.choice(raspunsuri)}"))
 
 
-@bot.command()
-async def xp(ctx, member: discord.Member = None):
-    target = member or ctx.author
-    data = get_user_xp(target.id)
-    necesar = xp_needed_for_level(data["level"])
-    bara = make_progress_bar(data["xp"], necesar)
-
-    if data["level"] >= MAX_LEVEL:
-        detalii = f"**Level:** {MAX_LEVEL} / {MAX_LEVEL} (**MAX**)\nAi atins nivelul maxim posibil!"
-    else:
-        ramas = max(necesar - data["xp"], 0)
-        detalii = (
-            f"**Level:** {data['level']} / {MAX_LEVEL}\n"
-            f"**XP:** {data['xp']} / {necesar}\n"
-            f"**Mai ai nevoie de:** {ramas} XP pentru Level {data['level'] + 1}"
-        )
-
-    embed = discord.Embed(
-        title=f"📈 Progres XP — {target.display_name}",
-        description=f"{detalii}\n\n{bara}",
-        color=discord.Color.gold(),
-    )
-    apply_banner_or_thumb(embed, guild=ctx.guild, member=target)
-    await ctx.send(embed=embed)
+@bot.command(name="xp")
+async def xp_cmd(ctx: commands.Context, membru: discord.Member = None):
+    tinta = membru or ctx.author
+    data = load_xp()
+    rec = get_user_record(data, tinta.id)
+    lvl, cur_xp = calc_level_and_xp(int(rec.get("xp", 0)))
+    await ctx.send(embed=make_embed("XP", f"{tinta.mention} are **Nivel {lvl}/{MAX_LEVEL}** și **{cur_xp}/{XP_PER_LEVEL} XP** (total: **{int(rec.get('xp', 0))} XP**)."))
 
 
-@bot.command()
-async def topxp(ctx):
-    if not xp_data:
-        await ctx.send("Încă nu s-a adunat XP pe server. Scrieți mesaje ca să urcați în level!")
+@bot.command(name="topxp")
+async def topxp_cmd(ctx: commands.Context):
+    data = load_xp()
+    sortat = sorted(data.items(), key=lambda item: int(item[1].get("xp", 0)), reverse=True)[:10]
+    if not sortat:
+        await ctx.send(embed=make_embed("Top XP", "Nu există încă date de XP salvate."))
         return
-
-    sortat = sorted(
-        xp_data.items(),
-        key=lambda item: (item[1]["level"], item[1]["xp"]),
-        reverse=True,
-    )[:10]
-
     linii = []
     for idx, (uid, info) in enumerate(sortat, start=1):
-        m = ctx.guild.get_member(uid)
-        nume = m.display_name if m else f"Membru ({uid})"
-        lv_str = f"Lv. {info['level']} (MAX)" if info["level"] >= MAX_LEVEL else f"Lv. {info['level']} ({info['xp']} XP)"
-        linii.append(f"**{idx}.** {nume} — **{lv_str}**")
-
-    embed = discord.Embed(
-        title="🏆 Top XP — SHD • CREW",
-        description="\n".join(linii),
-        color=discord.Color.from_rgb(255, 115, 0),
-    )
-    apply_banner_or_thumb(embed, guild=ctx.guild, member=None)
-    await ctx.send(embed=embed)
+        total = int(info.get("xp", 0))
+        lvl, _ = calc_level_and_xp(total)
+        linii.append(f"**{idx}.** <@{uid}> — Nivel **{lvl}** ({total} XP)")
+    await ctx.send(embed=make_embed("Top XP", "\n".join(linii)))
 
 
-@bot.command()
-async def zilnic(ctx):
+@bot.command(name="zilnic")
+async def zilnic_cmd(ctx: commands.Context):
+    data = load_xp()
+    rec = get_user_record(data, ctx.author.id)
     now = time.time()
-    data = get_user_xp(ctx.author.id)
-    cooldown = 86400  # 24 ore
-
-    ramas = cooldown - (now - data["last_daily"])
-    if ramas > 0:
-        ore = int(ramas // 3600)
-        minute = int((ramas % 3600) // 60)
-        await ctx.send(f"⏳ Ai luat deja bonusul zilnic. Revino peste **{ore}h {minute}m**.")
+    last = float(rec.get("last_daily", 0.0))
+    cooldown = 86400.0
+    if now - last < cooldown:
+        ramas = int(cooldown - (now - last))
+        ore = ramas // 3600
+        min_r = (ramas % 3600) // 60
+        await ctx.send(f"Ai luat deja recompensa zilnică. Revino în **{ore}h {min_r}m**.")
         return
-
-    data["last_daily"] = now
-    bonus = 75
-    await add_xp(ctx.author, bonus, ctx.channel)
-    await ctx.send(f"🎁 {ctx.author.mention} a primit bonusul zilnic de **+{bonus} XP**!")
-
-
-@bot.command()
-async def zar(ctx):
-    fata = random.randint(1, 6)
-    bonus_msg = ""
-    if fata == 6:
-        await add_xp(ctx.author, 15, ctx.channel)
-        bonus_msg = " — **+15 XP bonus** pentru că a picat 6!"
-    await ctx.send(f"🎲 {ctx.author.mention} a dat cu zarul și a picat **{fata}**{bonus_msg}")
+    rec["last_daily"] = now
+    rec["xp"] = int(rec.get("xp", 0)) + 50
+    lvl, cur_xp = calc_level_and_xp(int(rec["xp"]))
+    rec["level"] = lvl
+    save_xp(data)
+    await ctx.send(embed=make_embed("Recompensă zilnică", f"Ai primit **+50 XP**! Acum ai **Nivel {lvl}** ({cur_xp}/{XP_PER_LEVEL} XP)."))
 
 
-@bot.command()
-async def reguli(ctx):
-    embed = discord.Embed(
-        title="🛡️ Regulile Unității — SHD • CREW",
-        description=(
-            "1. Respectă membrii și staff-ul.\n"
-            "2. Fără spam, reclame neautorizate sau conținut toxic.\n"
-            "3. Folosește canalele pe tema lor.\n"
-            "4. Ascultă indicațiile echipei de conducere."
-        ),
-        color=discord.Color.dark_orange(),
+@bot.command(name="zar")
+async def zar_cmd(ctx: commands.Context, fete: int = 6):
+    fete_safe = max(2, min(100, fete))
+    rez = random.randint(1, fete_safe)
+    await ctx.send(embed=make_embed("Zar", f"Ai dat **{rez}** (zar de {fete_safe} fețe)."))
+
+
+@bot.command(name="reguli")
+async def reguli_cmd(ctx: commands.Context):
+    reguli_text = (
+        "1. Respectă membrii și staff-ul serverului.\n"
+        "2. Fără spam, link-uri malițioase sau abuz de comenzi.\n"
+        "3. Folosește canalele conform scopului lor."
     )
-    apply_banner_or_thumb(embed, guild=ctx.guild, member=None)
-    await ctx.send(embed=embed)
+    await ctx.send(embed=make_embed("Reguli", reguli_text))
 
 
-@bot.command()
-async def ajutor(ctx):
-    embed = discord.Embed(
-        title="📜 Comenzi SHD BOT (15) — SHD • CREW",
-        description=f"Prefixul botului este `!` • Level maxim: **{MAX_LEVEL}**",
-        color=discord.Color.from_rgb(255, 115, 0),
+@bot.command(name="ajutor")
+async def ajutor_cmd(ctx: commands.Context):
+    comenzi_15 = "`!crew`, `!duel`, `!ruleta`, `!sondaj`, `!curata`, `!profil`, `!avatar`, `!moneda`, `!8ball`, `!xp`, `!topxp`, `!zilnic`, `!zar`, `!reguli`, `!ajutor`"
+    comenzi_fun = "`!mihneabest12`, `!alege`, `!zaruri`, `!noroc`, `!quote`, `!roast`"
+    emb = make_embed(
+        "Ajutor (15 comenzi + 6 extra)",
+        f"**Cele 15 comenzi:**\n{comenzi_15}\n\n**Comenzi extra & fun:**\n{comenzi_fun}\n\n*Menționarea `mihneabest12` pe chat declanșează și replici automate în română.*"
     )
-    embed.add_field(name="!crew", value="Statistici live despre server", inline=False)
-    embed.add_field(name="!duel @membru", value="Duel 1v1 (+20 XP câștigător)", inline=False)
-    embed.add_field(name="!ruleta", value="Încearcă-ți norocul la ruletă", inline=False)
-    embed.add_field(name="!sondaj Întrebare | Op1 | Op2", value="Creează un sondaj cu reacții", inline=False)
-    embed.add_field(name="!curata [1-50]", value="Șterge ultimele mesaje (staff)", inline=False)
-    embed.add_field(name="!profil [@membru]", value="Fișa membrului + Level / XP", inline=False)
-    embed.add_field(name="!avatar [@membru]", value="Avatarul la rezoluție mare", inline=False)
-    embed.add_field(name="!moneda", value="Aruncă moneda (Cap / Pajură)", inline=False)
-    embed.add_field(name="!8ball [întrebare]", value="Întreabă globul magic", inline=False)
-    embed.add_field(name="!xp [@membru]", value="Vezi level-ul și XP-ul tău", inline=False)
-    embed.add_field(name="!topxp", value="Clasamentul XP din crew", inline=False)
-    embed.add_field(name="!zilnic", value="Bonus zilnic de +75 XP", inline=False)
-    embed.add_field(name="!zar", value="Aruncă zarul (6 = +15 XP)", inline=False)
-    embed.add_field(name="!reguli", value="Regulile serverului SHD • CREW", inline=False)
-    embed.add_field(name="!ajutor", value="Afișează această listă", inline=False)
-    await ctx.send(embed=embed)
+    await ctx.send(embed=emb)
+
+
+# --- Reacția la tine + 5 comenzi extra de fun ---
+
+@bot.command(name="mihneabest12")
+async def mihneabest12_cmd(ctx: commands.Context):
+    linie = random.choice(REPLICI_MIHNEABEST12).format(autor=ctx.author.mention)
+    await ctx.send(linie)
+
+
+@bot.command(name="alege")
+async def alege_cmd(ctx: commands.Context, *, optiuni: str = None):
+    if not optiuni or "|" not in optiuni:
+        await ctx.send("Folosește: `!alege opțiune 1 | opțiune 2 | opțiune 3`")
+        return
+    lista = [x.strip() for x in optiuni.split("|") if x.strip()]
+    if len(lista) < 2:
+        await ctx.send("Adaugă cel puțin două opțiuni separate prin `|`.")
+        return
+    await ctx.send(embed=make_embed("Alegere", f"Aleg: **{random.choice(lista)}**"))
+
+
+@bot.command(name="zaruri")
+async def zaruri_cmd(ctx: commands.Context, numar: int = 2):
+    n = max(1, min(10, numar))
+    aruncari = [random.randint(1, 6) for _ in range(n)]
+    await ctx.send(embed=make_embed("Zaruri", f"Zaruri ({n}): `{aruncari}`\nSuma: **{sum(aruncari)}**"))
+
+
+@bot.command(name="noroc")
+async def noroc_cmd(ctx: commands.Context, membru: discord.Member = None):
+    tinta = membru or ctx.author
+    procent = random.randint(0, 100)
+    await ctx.send(embed=make_embed("Nivel noroc", f"Norocul lui {tinta.mention} azi este de **{procent}%**."))
+
+
+@bot.command(name="quote")
+async def quote_cmd(ctx: commands.Context):
+    await ctx.send(embed=make_embed("Citat SHD", random.choice(CITATE_FUN)))
+
+
+@bot.command(name="roast")
+async def roast_cmd(ctx: commands.Context, membru: discord.Member = None):
+    tinta = membru or ctx.author
+    linie = random.choice(REPLICI_ROAST).format(autor=tinta.mention)
+    await ctx.send(embed=make_embed("Roast", linie))
 
 
 token = os.getenv("DISCORD_TOKEN")
+if not token:
+    raise RuntimeError("Setează variabila de mediu DISCORD_TOKEN înainte de a porni bot.py.")
 bot.run(token)
+    
