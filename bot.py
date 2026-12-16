@@ -361,3 +361,36 @@ REPLICI_MIHNEABEST12 = [
     "Dacă tot încerci să-l înțepi pe `mihneabest12`, {autor}, măcar vino cu ceva care să nu sune ca o încercare ratată de a părea interesant!",
 ]
 
+import random
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+intents = discord.Intents.default()
+intents.message_content = True
+
+
+class SHDBot(commands.Bot):
+    def __init__(self):
+        super().__init__(command_prefix="!", intents=intents)
+
+    async def setup_hook(self):
+        # Sincronizează comenzile slash (/) la pornire
+        await self.tree.sync()
+
+
+bot = SHDBot()
+
+
+@bot.tree.command(name="roast", description="Trimite o replică acidă către un utilizator")
+@app_commands.describe(membru="Persoana vizată")
+async def roast_slash(interaction: discord.Interaction, membru: discord.Member):
+    linie = random.choice(REPLICI_ROAST).format(autor=membru.mention)
+    await interaction.response.send_message(linie)
+
+
+@bot.tree.command(name="mihneabest12", description="Aruncă o replică legată de mihneabest12")
+async def mihneabest12_slash(interaction: discord.Interaction):
+    linie = random.choice(REPLICI_MIHNEABEST12).format(autor=interaction.user.mention)
+    await interaction.response.send_message(linie)
+                         
