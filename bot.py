@@ -931,4 +931,330 @@ async def cmd_sugestie(interaction: discord.Interaction, text: str):
     )
     embed.set_footer(text=f"Trimisă de {interaction.user.display_name}")
     await interaction.response.send_message(embed=embed, view=SugestieView())
+cd ~/SHD-BOT-
+cp bot.py bot.py.bak_dm_membru_si_creator
+
+python - << 'EOF'
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+p = Path("bot.py")
+text = p.read_text(encoding="utf-8")
+
+bloc_sanctiune_complet = """
+from datetime import datetime, timedelta, timezone
+
+async def notifica_membru_timeout(
+    member: discord.Member,
+    motiv: str,
+    minute_timeout: int,
+    guild_name: str,
+    warn_curent: int | None = None,
+) -> bool:
+    try:
+        warn_info = f"\\n📊 **Warn-uri acumulate:** `{warn_curent}/{PRAG_WARN_BAN}` (la `{PRAG_WARN_BAN}` warn-uri se aplică ban automat)." if warn_curent is not None else ""
+        mesaj_membru = (
+            f"⏳ Ai primit **time-out {minute_timeout} minute** pe **{guild_name}** "
+            f"pentru că: **{motiv}**.{warn_info}\\n"
+            f"Îmi pare sincer rău că a trebuit să aplic aceste reguli, dar este important să păstrăm un chat respectuos și liniștit pentru toată lumea."
+        )
+        await member.send(mesaj_membru)
+        return True
+    except Exception as exc:
+        print(f"[SHD BOT] Nu am putut trimite DM membrului {member} ({member.id}): {exc}")
+        return False
+
+async def aplica_timeout_si_notifica(
+    member: discord.Member,
+    motiv: str,
+    minute_timeout: int = 5,
+    channel: discord.abc.Messageable | None = None,
+    mesaj_original: str | None = None,
+):
+    guild = member.guild
+    nume_sv = guild.name if guild else "SHD • CREW"
+    warn_nr, da_ban = inregistreaza_warn_si_verifica_ban(member.id)
+
+    timeout_ok = False
+    try:
+        pana_la = datetime.now(timezone.utc) + timedelta(minutes=minute_timeout)
+        await member.timeout(pana_la, reason=f"{motiv} (Warn {warn_nr}/{PRAG_WARN_BAN})")
+        timeout_ok = True
+    except Exception as exc:
+        print(f"[SHD BOT] Eroare la aplicarea time-out-ului pentru {member} ({member.id}): {exc}")
+
+    await notifica_membru_timeout(
+        member=member,
+        motiv=motiv,
+        minute_timeout=minute_timeout,
+        guild_name=nume_sv,
+        warn_curent=warn_nr,
+    )
+
+    status_ban_txt = None
+    if da_ban:
+        _, status_ban_txt = await incearca_ban_la_20(member, motiv)
+
+    motiv_complet = motiv if timeout_ok else f"{motiv} (notă: time-out-ul nu s-a putut aplica din lipsă de permisiuni/ierarhie)"
+
+    await notifica_creator_timeout(
+        member=member,
+        motiv=motiv_complet,
+        minute_timeout=minute_timeout,
+        channel=channel,
+        guild=guild,
+        warn_curent=warn_nr,
+        ban_status=status_ban_txt,
+        mesaj_original=mesaj_original,
+    )
+"""
+
+if "async def aplica_timeout_si_notifica(" not in text:
+    anchor = "@bot.event\nasync def on_message(message: discord.Message):"
+    assert anchor in text, "Nu am găsit on_message în bot.py"
+    text = text.replace(anchor, bloc_sanctiune_complet + "\n\n" + anchor, 1)
+
+p.write_text(text, encoding="utf-8")
+print("Funcțiile de notificare către membru și creator au fost adăugate în bot.py.")
+EOF
+
+python -m py_compile bot.py
+cd ~/SHD-BOT-
+cp bot.py bot.py.bak_xp_vc_chat
+
+python - << 'EOF'
+from pathlib import Path
+
+p = Path("bot.py")
+text = p.read_text(encoding="utf-8")
+
+bloc_xp_si_social = """
+import asyncio
+import json
+import math
+import random
+import time
+from discord import app_commands
+
+XP_FILE = Path("xp_data.json")
+XP_PER_LEVEL = 100
+COOLDOWN_CHAT_SEC = 20
+COOLDOWN_VC_SEC = 60
+_LAST_CHAT_XP: dict[int, float] = {}
+_LAST_BOT_CHAT_REPLY: dict[int, float] = {}
+_VC_TASKS: dict[int, asyncio.Task] = {}
+
+def _incarca_xp_db() -> dict:
+    if not XP_FILE.exists():
+        return {}
+    try:
+        data = json.loads(XP_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def _salveaza_xp_db(data: dict) -> None:
+    try:
+        XP_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:
+        print(f"[SHD BOT] Eroare la salvarea xp_data.json: {exc}")
+
+_XP_DB: dict = _incarca_xp_db()
+
+def _get_user_xp_record(user_id: int) -> dict:
+    key = str(user_id)
+    if key not in _XP_DB:
+        _XP_DB[key] = {"chat_xp": 0, "vc_xp": 0}
+    rec = _XP_DB[key]
+    rec.setdefault("chat_xp", 0)
+    rec.setdefault("vc_xp", 0)
+    return rec
+
+def xp_to_level(xp: int) -> int:
+    return max(0, int(max(0, xp) // XP_PER_LEVEL))
+
+def level_to_xp(level: int) -> int:
+    return max(0, int(level)) * XP_PER_LEVEL
+
+def adauga_xp(user_id: int, mod: str, cantitate: int) -> tuple[int, int, bool]:
+    rec = _get_user_xp_record(user_id)
+    camp = "chat_xp" if mod == "chat" else "vc_xp"
+    vechi_lv = xp_to_level(rec[camp])
+    rec[camp] = max(0, int(rec[camp]) + int(cantitate))
+    nou_lv = xp_to_level(rec[camp])
+    _salveaza_xp_db(_XP_DB)
+    return rec[camp], nou_lv, (nou_lv > vechi_lv)
+
+def seteaza_level(user_id: int, mod: str, nivel_nou: int) -> tuple[int, int]:
+    rec = _get_user_xp_record(user_id)
+    camp = "chat_xp" if mod == "chat" else "vc_xp"
+    lv_curat = max(0, int(nivel_nou))
+    rec[camp] = level_to_xp(lv_curat)
+    _salveaza_xp_db(_XP_DB)
+    return rec[camp], lv_curat
+
+def scade_level(user_id: int, mod: str, de_scazut: int) -> tuple[int, int]:
+    rec = _get_user_xp_record(user_id)
+    camp = "chat_xp" if mod == "chat" else "vc_xp"
+    lv_actual = xp_to_level(rec[camp])
+    lv_nou = max(0, lv_actual - max(0, int(de_scazut)))
+    rec[camp] = level_to_xp(lv_nou)
+    _salveaza_xp_db(_XP_DB)
+    return rec[camp], lv_nou
+
+def are_drept_lv_admin(interaction: discord.Interaction) -> bool:
+    if interaction.user.id == 508218475328831488:
+        return True
+    if isinstance(interaction.user, discord.Member):
+        return interaction.user.guild_permissions.administrator or interaction.user.guild_permissions.manage_guild
+    return False
+
+async def _bucla_vc_xp(member: discord.Member):
+    try:
+        while True:
+            await asyncio.sleep(COOLDOWN_VC_SEC)
+            guild = member.guild
+            if not guild:
+                break
+            fresh = guild.get_member(member.id)
+            if not fresh or fresh.bot or not fresh.voice or not fresh.voice.channel:
+                break
+            if fresh.voice.self_deaf or fresh.voice.deaf:
+                continue
+            # Dă XP pe VC doar dacă mai e cel puțin o persoană activă pe canal
+            activi = [m for m in fresh.voice.channel.members if not m.bot and not m.voice.self_deaf and not m.voice.deaf]
+            if len(activi) < 2:
+                continue
+            xp_nou, lv_nou, lv_up = adauga_xp(fresh.id, "vc", 15)
+            if lv_up and fresh.voice.channel and isinstance(fresh.voice.channel, discord.VoiceChannel):
+                try:
+                    await fresh.voice.channel.send(
+                        f"🎙️ Felicitări, {fresh.mention}! Ai urcat la **Level {lv_nou} pe VC** (`{xp_nou}` XP)."
+                    )
+                except Exception:
+                    pass
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        print(f"[SHD BOT] Eroare buclă VC XP pentru {member.id}: {exc}")
+    finally:
+        _VC_TASKS.pop(member.id, None)
+
+def _actualizeaza_task_vc(member: discord.Member, before: discord.VoiceState, after: discord.VoiceState):
+    if member.bot:
+        return
+    in_vc_acum = bool(after and after.channel)
+    era_in_vc = bool(before and before.channel)
+
+    if in_vc_acum and member.id not in _VC_TASKS:
+        _VC_TASKS[member.id] = asyncio.create_task(_bucla_vc_xp(member))
+    elif not in_vc_acum and era_in_vc:
+        task = _VC_TASKS.pop(member.id, None)
+        if task and not task.done():
+            task.cancel()
+
+async def raspunde_social_natural(message: discord.Message) -> bool:
+    if message.author.bot or not message.content:
+        return False
+    continut = message.content.strip()
+    if len(continut) < 2 or continut.startswith("/"):
+        return False
+
+    este_mentionat = bot.user is not None and bot.user.mentioned_in(message)
+    contine_nume_bot = any(k in continut.lower() for k in ("shd bot", "shd", "botule", "bă bot"))
+    acum = time.monotonic()
+    ultim_rasp = _LAST_BOT_CHAT_REPLY.get(message.channel.id, 0.0)
+
+    # Răspunde mereu când e menționat direct, sau ocazional când e numit / prinde o discuție pe chat
+    if este_mentionat:
+        if acum - ultim_rasp < 3:
+            return False
+    elif contine_nume_bot and (acum - ultim_rasp >= 12) and random.random() < 0.65:
+        pass
+    elif (acum - ultim_rasp >= 45) and random.random() < 0.14:
+        pass
+    else:
+        return False
+
+    _LAST_BOT_CHAT_REPLY[message.channel.id] = acum
+
+    client = globals().get("_GEMINI_CLIENT")
+    if client is not None:
+        try:
+            prompt_social = (
+                f"Ești SHD Bot, asistentul prietenos și implicat al serverului SHD • CREW "
+                f"(creat de mihneabest12 / MIHNEATHEBEST1). Răspunde scurt (1-3 propoziții), "
+                f"natural, în română, ca un coleg de discuție pe chat. "
+                f"Utilizatorul {message.author.display_name} a spus: {continut}"
+            )
+            resp = await asyncio.to_thread(
+                client.models.generate_content,
+                model="gemini-2.5-flash",
+                contents=prompt_social,
+            )
+            text_rasp = (getattr(resp, "text", None) or "").strip()
+            if text_rasp:
+                await message.reply(text_rasp[:1800], mention_author=False)
+                return True
+        except Exception:
+            pass
+
+    replici_locale = [
+        f"Sunt pe fază, {message.author.display_name}! Cu ce vă mai încălziți azi pe chat?",
+        f"Interesant punct de vedere, {message.author.display_name}. Cum vi se pare vouă pe server?",
+        f"Hai că stau și eu pe lângă voi, {message.author.display_name} — ce mai punem la cale azi?",
+    ]
+    await message.reply(random.choice(replici_locale), mention_author=False)
+    return True
+
+@bot.tree.command(name="nivel", description="Arată nivelul și XP-ul separat pe Chat și pe VC")
+@app_commands.describe(membru="Membrul pentru care vrei să vezi nivelul (opțional)")
+async def cmd_nivel(interaction: discord.Interaction, membru: discord.Member | None = None):
+    tinta = membru or (interaction.user if isinstance(interaction.user, discord.Member) else None)
+    if not tinta:
+        await interaction.response.send_message("Nu am putut identifica membrul.", ephemeral=True)
+        return
+    rec = _get_user_xp_record(tinta.id)
+    chat_xp = int(rec["chat_xp"])
+    vc_xp = int(rec["vc_xp"])
+    chat_lv = xp_to_level(chat_xp)
+    vc_lv = xp_to_level(vc_xp)
+    chat_in_lv = chat_xp % XP_PER_LEVEL
+    vc_in_lv = vc_xp % XP_PER_LEVEL
+
+    embed = discord.Embed(
+        title=f"📊 Nivel & XP — {tinta.display_name}",
+        color=
+if message.guild and not message.author.bot and not message.content.startswith("/"):
+    acum = time.monotonic()
+    if acum - _LAST_CHAT_XP.get(message.author.id, 0.0) >= COOLDOWN_CHAT_SEC:
+        _LAST_CHAT_XP[message.author.id] = acum
+        xp_c, lv_c, a_urcat = adauga_xp(message.author.id, "chat", random.randint(10, 20))
+        if a_urcat:
+            await message.channel.send(
+                f"🎉 {message.author.mention} a ajuns la **Level {lv_c} pe Chat** (`{xp_c}` XP)!"
+            )
+    await raspunde_social_natural(message)
+    replici_locale = [
+        f"Sunt pe fază, {message.author.display_name}! Cu ce vă mai încălziți azi pe chat?",
+        f"Interesant punct de vedere, {message.author.display_name}. Cum vi se pare vouă pe server?",
+        f"Hai că stau și eu pe lângă voi, {message.author.display_name} — ce mai punem la cale azi?",
+        f"Apropo, {message.author.display_name}, ce planuri aveți pe ziua de azi?",
+        f"Bine zis, {message.author.display_name}! Mai intră cineva pe voice mai încolo?",
+        f"Am prins ideea, {message.author.display_name} — chiar sunt curios ce zic și ceilalți.",
+        f"Îmi place atmosfera de pe chat azi, {message.author.display_name}! Țineți-o tot așa.",
+        f"Stai așa, {message.author.display_name}, că la asta chiar mă gândeam și eu acum!",
+        f"Dacă aveți nevoie de o provocare sau o ruletă ca să animăm chatul, dați un `/provocare` sau `/ruleta`!",
+        f"Cineva a adus vibe bun pe server azi — mulțumesc, {message.author.display_name}!",
+        f"Mă bag și eu puțin în vorbă: ce joc sau muzică merge cel mai bine acum, {message.author.display_name}?",
+        f"Eu sunt aici în culise, dar vă urmăresc! Ce noutăți mai aveți?",
+        f"Bună energie, {message.author.display_name}! Dacă aveți vreo idee faină pentru server, merge un `/sugestie`.",
+        f"Nu vă opriți din vorbit din cauza mea, {message.author.display_name}, îmi place să citesc ce mai puneți la cale.",
+        f"Pe **SHD • CREW** nu e niciodată plictiseală, se pare!",
+        f"Haha, tare asta, {message.author.display_name}! Mai zi!",
+        f"Chiar aveam nevoie de o discuție faină azi. Cum vă merge, lume?",
+        f"Să știți că am ochii pe voi... dar cu drag, {message.author.display_name}!",
+        f"Dacă vreți să alegem ceva rapid și corect, băgați un `/alegere`!",
+        f"Respect, {message.author.display_name}! Se vede că e activitate adevărată aici.",
+    ]
 
