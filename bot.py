@@ -600,5 +600,335 @@ print("Actualizat cu mihneabest12 si MIHNEATHEBEST1.")
 EOF
 
 python -m py_compile bot.py
+cd ~/SHD-BOT-
+cp bot.py bot.py.bak_detoate
 
+python - << 'EOF'
+from pathlib import Path
+
+p = Path("bot.py")
+text = p.read_text(encoding="utf-8")
+
+start_marker = "def genereaza_raspuns_sustinere(message: discord.Message) -> str:"
+end_marker = "# --- EVENIMENTE & COMENZI ---"
+if end_marker not in text:
+    end_marker = "@bot.event\nasync def on_message(message: discord.Message):"
+
+assert start_marker in text, "Nu am găsit genereaza_raspuns_sustinere"
+assert end_marker in text, "Nu am găsit sfârșitul blocului helper"
+
+start_idx = text.index(start_marker)
+end_idx = text.index(end_marker)
+
+new_helpers = """def genereaza_raspuns_sustinere(message: discord.Message) -> str:
+    text_msg = message.content.lower()
+    autor = message.author.mention
+    guild = message.guild
+
+    # 1. Kick / Ban / sancțiuni grave
+    if any(k in text_msg for k in ["kik", "kick", "ban", "sancțiun", "sanctiun", "scos de pe sv", "scos de pe server", "dat afara", "dat afară"]):
+        return (
+            f"Sancțiunile de **kick** sau **ban**, {autor}, se aplică pentru abateri grave sau repetate "
+            f"(hărțuire, limbaj/comportament abuziv grav, raid/spam sau ignorarea avertismentelor și a time-out-ului), "
+            f"de regulă evaluate și confirmate de moderatori sau conducerea serverului."
+        )
+
+    # 2. Time-out / reguli / certuri / limbaj vulgar
+    if any(k in text_msg for k in ["time-out", "timeout", "regul", "ceart", "cert", "injur", "urât", "urat", "limbaj"]):
+        stare_filtru = "activ" if bot.filtru_activ else "oprit"
+        return (
+            f"Da, {autor} — filtrul meu este **{stare_filtru}** și aplic automat **{bot.minute_timeout} minute** "
+            f"de time-out la limbaj vulgar sau certuri, plus mesaj privat cu explicații și alertă către conducere. "
+            f"Dacă s-a luat cineva de tine, spune-mi ce s-a întâmplat și păstrăm discuția calmă."
+        )
+
+    # 3. Creatorul botului
+    if any(k in text_msg for k in ["cine te-a creat", "cine te a facut", "cine te-a făcut", "cine te a creat", "creat cineva", "creator", "autor"]):
+        return f"Creatorul meu este **mihneabest12** (pe Discord: **MIHNEATHEBEST1**), {autor}."
+
+    # 4. Părerea despre server / cum este serverul
+    if any(k in text_msg for k in ["cum ți se pare", "cum ti se pare", "părere", "parere", "cum este sv", "cum e sv", "cum este server", "cum e server", "acest sv", "acest server", "serverul", "comunitat", " sv", "sv "]):
+        membri = guild.member_count if guild else "?"
+        canale = len(guild.text_channels) if guild else "?"
+        nume_sv = guild.name if guild else "acest server"
+        return (
+            f"Mie **{nume_sv}** mi se pare o comunitate faină, cu **{membri}** membri și **{canale}** canale text. "
+            f"Are potențial bun să fie un loc activ și prietenos atâta timp cât păstrăm respectul și regulile."
+        )
+
+    # 5. Probleme / stres / supărare / cineva se ia de tine
+    if any(k in text_msg for k in ["s-a luat", "luat de mine", "se ia de mine", "ma supara", "mă supără", "problem", "stres", "rau", "rău", "trist", "ajutor"]):
+        return (
+            f"Îmi pare rău că treci prin asta, {autor}. Dacă cineva te-a jignit sau s-a luat de tine pe server, "
+            f"anunță un moderator sau spune-mi pe scurt ce s-a întâmplat — suntem aici să menținem respectul."
+        )
+
+    # 6. Salutări
+    if any(k in text_msg for k in ["salut", "buna", "bună", "hei", "hello", "neata", "neața", "ce faci"]):
+        return f"Salut, {autor}! Sunt activ și gata de vorbă — întreabă-mă despre reguli, time-out, kick/ban, server sau creator."
+
+    return random.choice(RASPUNSURI_SUSTINERE).format(autor=autor)
+
+
+def _apeleaza_gemini_sync(prompt: str) -> str:
+    raspuns = _GEMINI_CLIENT.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+    )
+    return (raspuns.text or "").strip()
+
+
+async def raspunde_cu_gemini(message: discord.Message) -> str:
+    text_curat = (
+        message.content
+        .replace(f"<@{bot.user.id}>", "")
+        .replace(f"<@!{bot.user.id}>", "")
+        .strip()
+    )
+    if not text_curat:
+        return random.choice(RASPUNSURI_SUSTINERE).format(autor=message.author.mention)
+
+    low = text_curat.lower()
+    if any(k in low for k in [
+        "kik", "kick", "ban", "sancțiun", "sanctiun", "scos de pe sv", "scos de pe server", "dat afara", "dat afară",
+        "time-out", "timeout", "regul", "ceart", "cert", "injur", "urât", "urat", "limbaj",
+        "cine te-a creat", "cine te a facut", "cine te-a făcut", "cine te a creat", "creat cineva", "creator", "autor",
+        "cum ți se pare", "cum ti se pare", "părere", "parere", "cum este sv", "cum e sv", "cum este server", "cum e server", "acest sv", "acest server", "serverul", "comunitat", " sv", "sv ",
+        "s-a luat", "luat de mine", "se ia de mine", "ma supara", "mă supără", "trist", "stres", "ajutor"
+    ]):
+        return genereaza_raspuns_sustinere(message)
+
+    if not _GEMINI_CLIENT:
+        print("[SHD BOT] Gemini indisponibil (lipsă GEMINI_API_KEY sau google-genai), folosesc fallback local.")
+        return genereaza_raspuns_sustinere(message)
+
+    guild_info = (
+        f"Serverul se numește {message.guild.name} și are {message.guild.member_count} membri. "
+        if message.guild else ""
+    )
+    prompt = (
+        f"Ești SHD BOT, un asistent prietenos, calm și de susținere pe un server de Discord, în limba română. "
+        f"Creatorul tău are username-ul mihneabest12 și numele pe Discord MIHNEATHEBEST1. "
+        f"{guild_info}"
+        f"Răspunde scurt (maxim 3-4 propoziții), natural și util pentru {message.author.display_name}. "
+        f"Nu inventa comenzi sau acțiuni automate pe care nu le faci. Mesaj: {text_curat}"
+    )
+
+    try:
+        raspuns = await asyncio.to_thread(_apeleaza_gemini_sync, prompt)
+        return raspuns[:1900] if raspuns else genereaza_raspuns_sustinere(message)
+    except Exception as exc:
+        print(f"[SHD BOT] Eroare la apelul Gemini (fallback local): {exc}")
+        return genereaza_raspuns_sustinere(message)
+
+
+"""
+
+updated = text[:start_idx] + new_helpers + text[end_idx:]
+p.write_text(updated, encoding="utf-8")
+print("Actualizare completa ('de toate') aplicata in bot.py.")
+EOF
+
+python -m py_compile bot.py
+
+import random
+from discord import app_commands
+
+PROVOCARI_RAPIDE = [
+    "Spune o părere nepopulară, dar pașnică, despre jocuri sau filme.",
+    "Care a fost cel mai amuzant moment al tău de săptămâna asta?",
+    "Dacă ai putea schimba un singur lucru pe un server de Discord, care ar fi acela?",
+    "Ce melodie asculți când vrei să te relaxezi sau să te concentrezi?",
+    "Care este ultimul lucru nou pe care l-ai învățat sau încercat?",
+]
+
+
+# 1. /vibe — stare rapidă cu meniu derulant
+class VibeSelect(discord.ui.Select):
+    def __init__(self):
+        optiuni = [
+            discord.SelectOption(label="Energic", emoji="⚡", value="Energic ⚡"),
+            discord.SelectOption(label="Chill", emoji="🌿", value="Chill 🌿"),
+            discord.SelectOption(label="Concentrat", emoji="🎯", value="Concentrat 🎯"),
+            discord.SelectOption(label="Obosit", emoji="😴", value="Obosit 😴"),
+        ]
+        super().__init__(placeholder="Alege vibe-ul tău de azi...", options=optiuni)
+
+    async def callback(self, interaction: discord.Interaction):
+        aleasa = self.values[0]
+        await interaction.response.send_message(
+            f"{interaction.user.mention} este acum în vibe-ul **{aleasa}**."
+        )
+
+
+@bot.tree.command(name="vibe", description="Setează-ți vibe-ul curent pe server")
+async def cmd_vibe(interaction: discord.Interaction):
+    view = discord.ui.View(timeout=120)
+    view.add_item(VibeSelect())
+    await interaction.response.send_message("Alege-ți starea:", view=view, ephemeral=True)
+
+
+# 2. /ruleta — alege aleatoriu un membru non-bot din server
+@bot.tree.command(name="ruleta", description="Alege aleatoriu un membru din server pentru o provocare")
+async def cmd_ruleta(interaction: discord.Interaction):
+    if not interaction.guild:
+        await interaction.response.send_message("Funcționează doar pe un server.", ephemeral=True)
+        return
+    membri = [m for m in interaction.guild.members if not m.bot]
+    if not membri:
+        await interaction.response.send_message("Nu am găsit membri eligibili.", ephemeral=True)
+        return
+    ales = random.choice(membri)
+    await interaction.response.send_message(
+        f"🎰 Ruleta s-a oprit pe {ales.mention}! E rândul tău să spui o noutate sau să dai tema următoare."
+    )
+
+
+# 3. /provocare — provocare sau întrebare de discuție cu buton de reîncărcare
+class ProvocareView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=180)
+
+    @discord.ui.button(label="Altă provocare", style=discord.ButtonStyle.primary, emoji="✨")
+    async def alta_provocare(self, interaction: discord.Interaction, button: discord.ui.Button):
+        text_prov = random.choice(PROVOCARI_RAPIDE)
+        await interaction.response.edit_message(
+            content=f"✨ Provocare pentru {interaction.user.mention}: **{text_prov}**",
+            view=self,
+        )
+
+
+@bot.tree.command(name="provocare", description="Primești o provocare sau o întrebare de discuție pentru chat")
+async def cmd_provocare(interaction: discord.Interaction):
+    text_prov = random.choice(PROVOCARI_RAPIDE)
+    await interaction.response.send_message(
+        f"✨ Provocare pentru {interaction.user.mention}: **{text_prov}**",
+        view=ProvocareView(),
+    )
+
+
+# 4. /alegere — alege dintre opțiuni separate prin virgulă
+class AlegereView(discord.ui.View):
+    def __init__(self, optiuni: list[str]):
+        super().__init__(timeout=180)
+        self.optiuni = optiuni
+
+    @discord.ui.button(label="Alege din nou", style=discord.ButtonStyle.secondary, emoji="🎲")
+    async def re_alege(self, interaction: discord.Interaction, button: discord.ui.Button):
+        ales = random.choice(self.optiuni)
+        await interaction.response.edit_message(
+            content=f"🎲 Din opțiunile `{', '.join(self.optiuni)}`, aleg: **{ales}**",
+            view=self,
+        )
+
+
+@bot.tree.command(name="alegere", description="Alege aleatoriu dintre opțiuni separate prin virgulă")
+@app_commands.describe(optiuni="Ex: pizza, paste, burger")
+async def cmd_alegere(interaction: discord.Interaction, optiuni: str):
+    lista = [x.strip() for x in optiuni.split(",") if x.strip()]
+    if len(lista) < 2:
+        await interaction.response.send_message(
+            "Te rog introdu cel puțin două opțiuni separate prin virgulă.",
+            ephemeral=True,
+        )
+        return
+    ales = random.choice(lista)
+    await interaction.response.send_message(
+        f"🎲 Din opțiunile `{', '.join(lista)}`, aleg: **{ales}**",
+        view=AlegereView(lista),
+    )
+
+
+# 5. /ticket — deschide un thread privat pentru suport / moderare
+class TicketView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Deschide ticket", style=discord.ButtonStyle.danger, custom_id="shd_open_ticket", emoji="🎫")
+    async def open_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not isinstance(interaction.channel, discord.TextChannel):
+            await interaction.response.send_message("Folosește butonul pe un canal text.", ephemeral=True)
+            return
+        thread = await interaction.channel.create_thread(
+            name=f"ticket-{interaction.user.name[:20]}",
+            type=discord.ChannelType.private_thread,
+            invitable=False,
+        )
+        await thread.add_user(interaction.user)
+        await thread.send(
+            f"Salut {interaction.user.mention}! Ticket-ul tău a fost deschis. "
+            "Descrie aici problema ta, iar echipa de moderare va reveni cât mai curând."
+        )
+        await interaction.response.send_message(f"Am creat ticket-ul: {thread.mention}", ephemeral=True)
+
+
+@bot.tree.command(name="ticket", description="Postează panoul pentru deschiderea unui ticket privat")
+async def cmd_ticket(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="Suport & Ticket-e",
+        description="Ai nevoie de ajutor privat sau vrei să raportezi o problemă conducerii? Apasă pe butonul de mai jos.",
+        color=discord.Color.orange(),
+    )
+    await interaction.response.send_message(embed=embed, view=TicketView())
+
+
+# 6. /statusbot — status live al botului și al integrărilor
+@bot.tree.command(name="statusbot", description="Arată starea curentă a SHD Bot și a setărilor")
+async def cmd_statusbot(interaction: discord.Interaction):
+    filtru = "Activ" if getattr(bot, "filtru_activ", False) else "Oprit"
+    timeout_min = getattr(bot, "minute_timeout", 5)
+    gemini_ok = "Conectat" if globals().get("_GEMINI_CLIENT") else "Indisponibil (fallback local)"
+
+    embed = discord.Embed(title="Status — SHD Bot", color=discord.Color.blue())
+    embed.add_field(name="Filtru moderare", value=filtru, inline=True)
+    embed.add_field(name="Durată time-out", value=f"{timeout_min} min", inline=True)
+    embed.add_field(name="Gemini AI", value=gemini_ok, inline=True)
+    embed.add_field(name="Creator", value="mihneabest12 (Discord: MIHNEATHEBEST1)", inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+# 7. /sugestie — sugestie cu butoane de vot
+class SugestieView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.da: set[int] = set()
+        self.nu: set[int] = set()
+
+    def _labels(self):
+        self.btn_da.label = f"Susțin ({len(self.da)})"
+        self.btn_nu.label = f"Nu prea ({len(self.nu)})"
+
+    @discord.ui.button(label="Susțin (0)", style=discord.ButtonStyle.success, custom_id="shd_sug_da", emoji="👍")
+    async def btn_da(self, interaction: discord.Interaction, button: discord.ui.Button):
+        uid = interaction.user.id
+        self.nu.discard(uid)
+        if uid in self.da:
+            self.da.remove(uid)
+        else:
+            self.da.add(uid)
+        self._labels()
+        await interaction.response.edit_message(view=self)
+
+    @discord.ui.button(label="Nu prea (0)", style=discord.ButtonStyle.secondary, custom_id="shd_sug_nu", emoji="👎")
+    async def btn_nu(self, interaction: discord.Interaction, button: discord.ui.Button):
+        uid = interaction.user.id
+        self.da.discard(uid)
+        if uid in self.nu:
+            self.nu.remove(uid)
+        else:
+            self.nu.add(uid)
+        self._labels()
+        await interaction.response.edit_message(view=self)
+
+
+@bot.tree.command(name="sugestie", description="Trimite o sugestie pentru server cu vot interactiv")
+@app_commands.describe(text="Ideea sau sugestia ta")
+async def cmd_sugestie(interaction: discord.Interaction, text: str):
+    embed = discord.Embed(
+        title="💡 Sugestie nouă",
+        description=text,
+        color=discord.Color.teal(),
+    )
+    embed.set_footer(text=f"Trimisă de {interaction.user.display_name}")
+    await interaction.response.send_message(embed=embed, view=SugestieView())
 
