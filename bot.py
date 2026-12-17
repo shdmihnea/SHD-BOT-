@@ -559,3 +559,8 @@ async def raspunde_cu_gemini(message: discord.Message) -> str:
         return raspuns[:1900]
     except Exception:
         return genereaza_raspuns_sustinere(message)
+    if bot.sustinere_activa and bot.user in message.mentions:
+        async with message.channel.typing():
+            linie = await raspunde_cu_gemini(message)
+        await message.channel.send(linie)
+
