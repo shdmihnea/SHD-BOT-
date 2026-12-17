@@ -461,3 +461,101 @@ git status
 git add bot.py
 git commit -m "Adauga raspunsuri sustinere si integrare Gemini API"
 git push
+import asyncio
+import os
+
+try:
+    from google import genai
+except ImportError:
+    genai = None
+
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+gemini_client = genai.Client(api_key=GEMINI_API_KEY) if (genai and GEMINI_API_KEY) else None
+
+
+def genereaza_raspuns_sustinere(message: discord.Message) -> str:
+    text = message.content.lower()
+    autor = message.author.mention
+    guild = message.guild
+
+    # Întrebări despre time-out / reguli / certuri
+    if any(k in text for k in ["time-out", "timeout", "regul", "ceart", "cert", "injur", "urât", "urat"]):
+        stare_filtru = "activ" if bot.filtru_activ else "oprit"
+        return (
+            f"Da, {autor} — filtrul meu este **{stare_filtru}** și aplic automat **{bot.minute_timeout} minute** "
+            f"de time-out la limbaj vulgar sau certuri, plus mesaj privat cu explicații și alertă către conducere. "
+            f"Dacă s-a luat cineva de tine, spune-mi ce s-a întâmplat și păstrăm discuția calmă."
+        )
+
+    # Întrebări despre cum este serverul
+    if any(k in text for k in ["cum este sv", "cum e sv", "cum este server", "cum e server", "serverul", "comunitat"]):
+        membri = guild.member_count if guild else "?"
+        canale = len(guild.text_channels) if guild else "?"
+        nume_sv = guild.name if guild else "acest server"
+        return (
+            f"Serverul **{nume_sv}** are **{membri}** membri și **{canale}** canale text. "
+            f"Încercăm să ținem atmosfera prietenoasă și activă, cu reguli clare și sprijin între membri."
+        )
+
+    # Când spune că s-a luat cineva de el / că are o problemă
+    if any(k in text for k in ["s-a luat", "luat de mine", "ma supara", "mă supără", "problem", "stres", "rau", "rău", "trist"]):
+        return (
+            f"Îmi pare rău că treci prin asta, {autor}. Dacă cineva te-a jignit sau s-a luat de tine pe server, "
+            f"anunță un moderator sau spune-mi pe scurt ce s-a întâmplat — suntem aici să menținem respectul."
+        )
+
+    # Salutări simple
+    if any(k in text for k in ["salut", "buna", "bună", "hei", "hello", "neata", "neața"]):
+        return f"Salut, {autor}! Sunt aici — întreabă-mă despre server, reguli/time-out sau hai să vorbim."
+
+    return random.choice(RASPUNSURI_SUSTINERE).format(autor=autor)
+
+
+def _apeleaza_gemini_sync(prompt: str) -> str:
+    raspuns = gemini_client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+    )
+    return (raspuns.text or "").strip()
+
+
+async def raspunde_cu_gemini(message: discord.Message) -> str:
+    text_curat = (
+        message.content
+        .replace(f"<@{bot.user.id}>", "")
+        .replace(f"<@!{bot.user.id}>", "")
+        .strip()
+    )
+    if not text_curat:
+        return random.choice(RASPUNSURI_SUSTINERE).format(autor=message.author.mention)
+
+    # Dacă este o întrebare clară despre reguli/time-out/server/probleme, răspundem direct și rapid local
+    low = text_curat.lower()
+    if any(k in low for k in [
+        "time-out", "timeout", "regul", "ceart", "cert", "injur", "urât", "urat",
+        "cum este sv", "cum e sv", "cum este server", "cum e server", "serverul", "comunitat",
+        "s-a luat", "luat de mine", "ma supara", "mă supără", "trist", "stres"
+    ]):
+        return genereaza_raspuns_sustinere(message)
+
+    if not gemini_client:
+        return genereaza_raspuns_sustinere(message)
+
+    guild_info = (
+        f"Serverul se numește {message.guild.name} și are {message.guild.member_count} membri. "
+        if message.guild else ""
+    )
+    prompt = (
+        f"Ești SHD BOT, un asistent prietenos, calm și de susținere pe un server de Discord, în limba română. "
+        f"{guild_info}"
+        f"Răspunde scurt (maxim 3-4 propoziții), natural și util pentru {message.author.display_name}. "
+        f"Nu inventa comenzi sau acțiuni automate pe care nu le faci. Mesaj: {text_curat}"
+    )
+
+    try:
+        raspuns = await asyncio.to_thread(_apeleaza_gemini_sync, prompt)
+        if not raspuns:
+            return genereaza_raspuns_sustinere(message)
+        return raspuns[:1900]
+    except Exception:
+        return genereaza_raspuns_sustinere(message)
