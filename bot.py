@@ -563,4 +563,42 @@ async def raspunde_cu_gemini(message: discord.Message) -> str:
         async with message.channel.typing():
             linie = await raspunde_cu_gemini(message)
         await message.channel.send(linie)
+cd ~/SHD-BOT-
+if [ -f bot.py.bak3 ]; then cp bot.py.bak3 bot.py; fi
+
+python - << 'EOF'
+from pathlib import Path
+
+p = Path("bot.py")
+text = p.read_text(encoding="utf-8")
+
+vechi_gen = """    if any(k in text_msg for k in ["salut", "buna", "bună", "hei", "hello", "neata", "neața"]):"""
+nou_gen = """    if any(k in text_msg for k in ["cine te-a creat", "cine te a facut", "cine te-a făcut", "creator", "autor", "cine te a creat"]):
+        return f"Creatorul meu este **mihneabest12** (pe Discord: **MIHNEATHEBEST1**), {autor}."
+
+    if any(k in text_msg for k in ["salut", "buna", "bună", "hei", "hello", "neata", "neața"]):"""
+
+assert vechi_gen in text, "Nu am găsit blocul de salut în genereaza_raspuns_sustinere"
+text = text.replace(vechi_gen, nou_gen, 1)
+
+vechi_low = """        "s-a luat", "luat de mine", "ma supara", "mă supără", "trist", "stres" """.strip()
+nou_low = """        "s-a luat", "luat de mine", "ma supara", "mă supără", "trist", "stres",
+        "cine te-a creat", "cine te a facut", "cine te-a făcut", "creator", "autor", "cine te a creat" """.strip()
+
+assert vechi_low in text, "Nu am găsit lista de cuvinte cheie în raspunde_cu_gemini"
+text = text.replace(vechi_low, nou_low, 1)
+
+vechi_prompt = """        f"Răspunde scurt (maxim 3-4 propoziții), natural și util pentru {message.author.display_name}. " """.strip()
+nou_prompt = """        f"Creatorul tău are username-ul mihneabest12 și numele pe Discord MIHNEATHEBEST1. Dacă ești întrebat cine te-a creat, spune clar că creatorul tău este mihneabest12 (pe Discord: MIHNEATHEBEST1). "
+        f"Răspunde scurt (maxim 3-4 propoziții), natural și util pentru {message.author.display_name}. " """.strip()
+
+assert vechi_prompt in text, "Nu am găsit linia de prompt pentru Gemini"
+text = text.replace(vechi_prompt, nou_prompt, 1)
+
+p.write_text(text, encoding="utf-8")
+print("Actualizat cu mihneabest12 si MIHNEATHEBEST1.")
+EOF
+
+python -m py_compile bot.py
+
 
