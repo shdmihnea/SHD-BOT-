@@ -418,3 +418,46 @@ COMPLIMENTE = [
                 except discord.Forbidden:
                     pass
                     
+def genereaza_raspuns_sustinere(message: discord.Message) -> str:
+    text = message.content.lower()
+    autor = message.author.mention
+    guild = message.guild
+
+    # Întrebări despre time-out / reguli / certuri
+    if any(k in text for k in ["time-out", "timeout", "regul", "ceart", "cert", "injur", "urât", "urat"]):
+        stare_filtru = "activ" if bot.filtru_activ else "oprit"
+        return (
+            f"Da, {autor} — filtrul meu este **{stare_filtru}** și aplic automat **{bot.minute_timeout} minute** "
+            f"de time-out la limbaj vulgar sau certuri, plus mesaj privat cu explicații și alertă către conducere. "
+            f"Dacă s-a luat cineva de tine, spune-mi ce s-a întâmplat și păstrăm discuția calmă."
+        )
+
+    # Întrebări despre cum este serverul
+    if any(k in text for k in ["cum este sv", "cum e sv", "cum este server", "cum e server", "serverul", "comunitat"]):
+        membri = guild.member_count if guild else "?"
+        canale = len(guild.text_channels) if guild else "?"
+        return (
+            f"Serverul **{guild.name}** are **{membri}** membri și **{canale}** canale text. "
+            f"Încercăm să ținem atmosfera prietenoasă și activă, cu reguli clare și sprijin între membri."
+        )
+
+    # Când spune că s-a luat cineva de el / că are o problemă
+    if any(k in text for k in ["s-a luat", "luat de mine", "ma supara", "mă supără", "problem", "stres", "rau", "rău", "trist"]):
+        return (
+            f"Îmi pare rău că treci prin asta, {autor}. Dacă cineva te-a jignit sau s-a luat de tine pe server, "
+            f"anunță un moderator sau spune-mi pe scurt ce s-a întâmplat — suntem aici să menținem respectul."
+        )
+
+    # Salutări simple
+    if any(k in text for k in ["salut", "buna", "bună", "hei", "hello", "neata", "neața"]):
+        return f"Salut, {autor}! Sunt aici — întreabă-mă despre server, reguli/time-out sau hai să vorbim."
+
+    return random.choice(RASPUNSURI_SUSTINERE).format(autor=autor)
+    if bot.sustinere_activa and bot.user in message.mentions:
+        linie = genereaza_raspuns_sustinere(message)
+        await message.channel.send(linie)
+        cd ~/SHD-BOT-
+git status
+git add bot.py
+git commit -m "Adauga raspunsuri sustinere si integrare Gemini API"
+git push
